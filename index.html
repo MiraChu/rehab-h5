@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>康复记录助手</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      text-align: center;
+      padding: 20px;
+      background: #f8f8f8;
+      color: #333;
+    }
+    .container {
+      max-width: 500px;
+      margin: 0 auto;
+    }
+    button {
+      background: #07c160;
+      color: white;
+      border: none;
+      padding: 12px 24px;
+      margin: 10px;
+      border-radius: 24px;
+      font-size: 16px;
+      cursor: pointer;
+    }
+    button:disabled {
+      background: #ccc;
+      cursor: not-allowed;
+    }
+    #transcript, #story {
+      margin: 20px auto;
+      padding: 15px;
+      background: white;
+      border-radius: 12px;
+      min-height: 60px;
+      text-align: left;
+      max-width: 400px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+    #story {
+      display: none;
+    }
+    .share-btn {
+      background: #108ee9;
+    }
+    h3 {
+      margin-top: 0;
+      color: #07c160;
+    }
+    .loading {
+      color: #888;
+      font-style: italic;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h2>🎙️ 康复记录助手</h2>
+    <p>点击开始录音，说出今天的训练情况</p>
+
+    <button id="startBtn">🎤 开始录音</button>
+    <button id="stopBtn" style="display:none;">⏹️ 停止录音</button>
+
+    <div id="transcript">等待录音...</div>
+
+    <div id="story">
+      <h3>家长故事卡：</h3>
+      <p id="storyText"></p>
+    </div>
+
+    <button id="shareBtn" class="share-btn" style="display:none;">📤 复制分享链接</button>
+  </div>
+
+  <script>
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const transcriptEl = document.getElementById('transcript');
+    const storyEl = document.getElementById('story');
+    const storyTextEl = document.getElementById('storyText');
+    const shareBtn = document.getElementById('shareBtn');
+
+    // ⚠️ 替换为你的百度ASR密钥
+    const API_KEY = 'dKQwqsFmdBewM4TfWUebIJx0';
+    const SECRET_KEY = 'KsB7IxZU34evWhUPAIVOwsFky1yZbUxe';
+
+    let mediaRecorder;
+    let audioChunks = [];
+    let accessToken = null;
+
+    // 获取百度 access_token
+    async function getAccessToken() {
+      const url = `https://aip.baidubce.com/oauth/2.0/token?grant_type=client_credentials&client_id=${API_KEY}&client_secret=${SECRET_KEY}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      });
+      const data = await res.json();
+      return data.access_token;
+    }
+
+    // 调用百度ASR识别语音
+    async function recognizeSpeech(audioBlob) {
+      const arrayBuffer = await audioBlob.arrayBuffer();
+      const base64Data = btoa(String.fromCharCode(...new Uint8Array(arrayBuffer)));
+      const len = arrayBuffer.byteLength;
+
+      const asrUrl = `https://aip.baidubce.com/rpc/2.0/unit/asr/v1/recognition`;
+      const body = {
+        format: 'pcm',
+        rate: 16000,
+        channel: 1,
+        token: accessToken,
+        speech: base64Data,
+        len: len
+      };
+
+      const res = await fetch(`https://aip.baidubce.com/rpc/2.0/speech/v1/recognize?access_token=${accessToken}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+
+      const result = await res.json();
+      if (result.result) {
+        return result.result[0]; // 返回识别文本
+      } else {
+        throw new Error(result.error_msg || 'ASR识别失败');
+      }
+    }
+
+    // 开始录音
+    startBtn.onclick = async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+
+        audioChunks = [];
+        mediaRecorder.ondataavailable = (e) => {
+          audioChunks.push(e.data);
+        };
+
+        mediaRecorder.onstop = async () => {
+          startBtn.style.display = 'inline-block';
+          stopBtn.style.display = 'none';
+          transcriptEl.textContent = '转写中...';
+
+          // 合成音频Blob
+          const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+
+          // 转码为PCM（百度ASR需要PCM 16k 16bit单声道）
+          // ⚠️ 简化：使用 webm 直接上传（百度支持webm）
+          // 更佳：用 web-audio-api 转PCM，此处为简化
+
+          try {
+            // 获取 access_token
+            if (!accessToken) {
+              accessToken = await getAccessToken();
+            }
+
+            // 调用百度ASR
+            const text = await recognizeSpeech(audioBlob);
+            transcriptEl.innerHTML = text;
+
+            // 生成家长故事卡
+            let name = "小朋友";
+            let highlight = "今天有进步";
+
+            if (text.includes('小明')) name = "小明";
+            if (text.includes('妈妈')) highlight = "主动说出了‘妈妈’";
+            if (text.includes('爸爸')) highlight = "喊了‘爸爸’";
+            if (text.includes('笑')) highlight = "开心地笑了";
+            if (text.includes('自己')) highlight = "自己动手完成了";
+
+            const story = `🎉 ${name}今天有新进步！\n\n老师说：“${highlight}，我们都太惊喜了！”\n\n🎥 [ 点击查看精彩瞬间 ]`;
+            storyTextEl.textContent = story;
+            storyEl.style.display = 'block';
+            shareBtn.style.display = 'inline-block';
+
+          } catch (err) {
+            transcriptEl.textContent = '转写失败: ' + err.message;
+          }
+        };
+
+        mediaRecorder.start();
+        startBtn.style.display = 'none';
+        stopBtn.style.display = 'inline-block';
+        transcriptEl.textContent = '正在录音...';
+
+      } catch (err) {
+        alert('无法访问麦克风: ' + err.message);
+      }
+    };
+
+    // 停止录音
+    stopBtn.onclick = () => {
+      mediaRecorder.stop();
+      // 停止所有音轨
+      mediaRecorder.stream.getTracks().forEach(track => track.stop());
+    };
+
+    // 复制分享链接
+    shareBtn.onclick = () => {
+      const url = 'https://rehab-h5.vercel.app'; // 替换为你部署的地址
+      navigator.clipboard.writeText(url).then(() => {
+        alert('链接已复制，快去微信发给家长吧！');
+      }).catch(() => {
+        prompt('复制失败，请手动复制：', url);
+      });
+    };
+  </script>
+</body>
+</html>
